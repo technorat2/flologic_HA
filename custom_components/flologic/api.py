@@ -153,6 +153,12 @@ class FloLogicAccount:
         return max(0, int(datetime.now(UTC).timestamp() - started_at.timestamp()))
 
     @property
+    def valve_offline(self) -> bool:
+        """Return whether the cloud explicitly reports the valve as offline."""
+        online = self.valve.get("online")
+        return online is not None and not online
+
+    @property
     def is_water_flowing(self) -> bool:
         """Return whether the valve reports active flow."""
         flow_state = self.valve.get("flowState")

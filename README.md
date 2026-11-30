@@ -98,6 +98,19 @@ The grouped trouble sensors expose the raw FloLogic mode and active decoded mode
 
 - Valve mode
 
+### Valve offline
+
+When the FloLogic cloud reports the valve offline (the Online binary sensor is off),
+the cloud's last-known valve values are not current. Entities that report the valve's
+state or settings become unavailable until the valve is back online, instead of showing
+stale values. The Online binary sensor, the notification setting flags, scheduled mode
+changes, notification history count, and last update source stay available. Valve mode
+shows unknown but still accepts commands, so a mode change is still sent to the cloud.
+
+When the valve comes back online, entities return from unavailable to their current
+values. A state trigger such as `to: "on"` without `from:` fires again at that point,
+for example on Water-off event if the valve is still shut off.
+
 ## Service Actions
 
 The integration registers these service actions under the `flologic` domain:
@@ -131,6 +144,11 @@ The estimate uses FloLogic valve state, flow state, `lastNewFlow`, mode-specific
 - Notification history may be empty if the FloLogic service returns no history for the account.
 - Notification setting toggles are exposed read-only.
 - Scheduler entries are exposed for visibility, but schedule editing is not implemented.
+- Offline handling relies on the cloud's Online report. Until the cloud marks a valve
+  offline, its last-known values are still shown.
+- A valve mode command reports an error only when the cloud connection fails or times
+  out. The cloud's reply to the command is not checked, so a command the cloud accepts
+  but cannot deliver to an offline valve is not reported as failed.
 
 ## Removal
 

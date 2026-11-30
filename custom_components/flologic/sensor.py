@@ -33,6 +33,7 @@ class FloLogicSensorDescription(SensorEntityDescription):
     """FloLogic sensor description."""
 
     value_fn: Callable[[FloLogicCoordinator], Any]
+    requires_valve_online: bool = True
 
 
 def valve_value(field: str) -> Callable[[FloLogicCoordinator], Any]:
@@ -167,18 +168,21 @@ SENSORS: tuple[FloLogicSensorDescription, ...] = (
         key="active_scheduler_events",
         translation_key="active_scheduler_events",
         entity_registry_enabled_default=False,
+        requires_valve_online=False,
         value_fn=lambda coordinator: len(coordinator.data.active_scheduler_events),
     ),
     FloLogicSensorDescription(
         key="notification_history_count",
         translation_key="notification_history_count",
         entity_registry_enabled_default=False,
+        requires_valve_online=False,
         value_fn=lambda coordinator: len(coordinator.data.notifications),
     ),
     FloLogicSensorDescription(
         key="last_update_source",
         translation_key="last_update_source",
         entity_category=EntityCategory.DIAGNOSTIC,
+        requires_valve_online=False,
         value_fn=lambda coordinator: coordinator.data.update_source,
     ),
 )
@@ -210,6 +214,7 @@ class FloLogicSensor(FloLogicEntity, SensorEntity):
         """Initialize the sensor."""
         super().__init__(coordinator, description.key)
         self.entity_description = description
+        self._requires_valve_online = description.requires_valve_online
 
     @property
     def native_value(self) -> Any:
