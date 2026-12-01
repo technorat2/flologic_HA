@@ -120,6 +120,7 @@ MODE_STATUS_PRIORITY = (
     VALVE_MODE_FLAGS["system_down"],
     VALVE_MODE_FLAGS["error"],
     VALVE_MODE_FLAGS["unknown"],
+    VALVE_MODE_FLAGS["override"],
 )
 
 FLOW_STATE_NAMES = {
