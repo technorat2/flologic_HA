@@ -45,6 +45,7 @@ class FloLogicBinarySensorDescription(BinarySensorEntityDescription):
     """FloLogic binary sensor description."""
 
     source: str
+    requires_valve_online: bool = True
 
 
 BINARY_SENSORS: tuple[FloLogicBinarySensorDescription, ...] = (
@@ -53,6 +54,7 @@ BINARY_SENSORS: tuple[FloLogicBinarySensorDescription, ...] = (
         translation_key="online",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         source="online",
+        requires_valve_online=False,
     ),
     FloLogicBinarySensorDescription(
         key="advance_shutoff_warning",
@@ -86,6 +88,7 @@ BINARY_SENSORS: tuple[FloLogicBinarySensorDescription, ...] = (
                 name not in HIDDEN_BY_DEFAULT_NOTIFICATION_FLAGS
             ),
             source=name,
+            requires_valve_online=False,
         )
         for name in NOTIFICATION_FLAGS
     ),
@@ -120,6 +123,7 @@ class FloLogicBinarySensor(FloLogicEntity, BinarySensorEntity):
         """Initialize the binary sensor."""
         super().__init__(coordinator, description.key)
         self.entity_description = description
+        self._requires_valve_online = description.requires_valve_online
 
     @property
     def is_on(self) -> bool | None:
