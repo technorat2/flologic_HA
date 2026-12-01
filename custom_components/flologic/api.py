@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -27,6 +28,14 @@ from .exceptions import FloLogicAuthError, FloLogicError, FloLogicTimeoutError
 _LOGGER = logging.getLogger(__name__)
 
 _RECORD_SEPARATOR = "\x1e"
+
+# After RequestStateChange the cloud was seen to push the updated valve
+# (ValveSent) within about a second; no StateChangeResult event arrived within
+# 45 s. A state change is therefore confirmed by the valve record the cloud
+# reports: from pushed updates, or from re-reading the valve.
+STATE_CHANGE_CONFIRM_TIMEOUT = 30
+# Re-read the valve once if no update has confirmed the change by then.
+STATE_CHANGE_REREAD_AFTER = 10
 
 
 @dataclass(slots=True)
@@ -289,10 +298,23 @@ class FloLogicConnection:
             self._reader_task.cancel()
             with suppress(asyncio.CancelledError):
                 await self._reader_task
-        for waiters in self._events.values():
+        # Fail pending waiters rather than cancel them when the client closes the
+        # connection (after a server-side drop this runs when the connection is
+        # closed later, e.g. by a reconnect, or they time out, as before): a
+        # cancelled future raises
+        # CancelledError in whoever awaits it, which callers (and Home Assistant
+        # scripts) treat as their own task being cancelled.
+        for event_name, waiters in self._events.items():
             for waiter in waiters:
                 if not waiter.done():
-                    waiter.cancel()
+                    waiter.set_exception(
+                        FloLogicError(
+                            f"SignalR connection closed while waiting for {event_name}"
+                        )
+                    )
+                    # Mark it retrieved, so a waiter nobody awaits any more is not
+                    # logged as "exception was never retrieved".
+                    waiter.exception()
         self._events.clear()
 
     @property
@@ -423,8 +445,14 @@ class FloLogicClient:
         self._push_callback: Callable[[FloLogicAccount], None] | None = None
         self._last_account: FloLogicAccount | None = None
         self._push_revision = 0
+        self._confirmations: list[_Confirmation] = []
         self._reconnect_task: asyncio.Task | None = None
         self._closing = False
+
+    @property
+    def closing(self) -> bool:
+        """Return whether async_close has been called."""
+        return self._closing
 
     def set_push_callback(
         self, callback: Callable[[FloLogicAccount], None] | None
@@ -449,23 +477,110 @@ class FloLogicClient:
         await self.async_request_state_change({"mode": mode_value})
 
     async def async_request_state_change(self, fields: dict[str, Any]) -> None:
-        """Send a FloLogic state-change command."""
+        """Send a FloLogic state-change command once and wait until it shows.
+
+        The valve record sent with the command is obtained as before: re-read on
+        the persistent session (retried once on a new connection), or from the
+        login otherwise. The command itself is sent once and never re-sent.
+
+        Raises FloLogicError if it could not be sent (saying whether it may have
+        been delivered) or if the integration shuts down meanwhile, and
+        FloLogicTimeoutError if the valve record does not show the change within
+        STATE_CHANGE_CONFIRM_TIMEOUT seconds.
+        """
         if self._keep_session_alive:
-            await self._with_persistent_retry(
-                lambda connection: self._async_send_state_change(connection, fields)
+            connection, user, valve = await self._with_persistent_retry(
+                self._async_prepare_state_change
+            )
+            await self._async_send_and_confirm(
+                connection,
+                user,
+                valve,
+                fields,
+                reread=self._async_reread_persistent,
             )
             return
 
         async def _send(session: aiohttp.ClientSession) -> None:
-            async with self._connection(session) as connection:
+            # Unlike the polling connection, this one reports the valve updates
+            # the cloud sends it, so they can confirm the command.
+            async with self._connection(session, command_events=True) as connection:
                 user, valve, _devices = await self._login(connection)
-                await self._send_state_change(connection, user, valve, fields)
+
+                async def reread() -> None:
+                    await connection.invoke_and_wait(
+                        "RefreshValveArray", "ValveArraySent", user, timeout=30
+                    )
+
+                await self._async_send_and_confirm(
+                    connection, user, valve, fields, reread=reread
+                )
 
         await self._with_session(_send)
+
+    async def _async_send_and_confirm(
+        self,
+        connection: FloLogicConnection,
+        user: dict[str, Any],
+        valve: dict[str, Any],
+        fields: dict[str, Any],
+        *,
+        reread: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Send the command once, then wait for a valve update that shows it.
+
+        Every valve update is checked as it arrives (see _check_confirmations).
+        If none has confirmed the change after STATE_CHANGE_REREAD_AFTER seconds
+        (a missed update), the valve is re-read once; the reply is checked too.
+        """
+        if self._closing:
+            raise FloLogicError(
+                f"Could not send {_describe_fields(fields)} to FloLogic; nothing "
+                "was sent: the integration is shutting down"
+            )
+        confirmation = _Confirmation(valve, fields)
+        self._confirmations.append(confirmation)
+
+        async def reread_once() -> None:
+            await asyncio.sleep(STATE_CHANGE_REREAD_AFTER)
+            try:
+                await reread()
+            except Exception as err:  # only reported in the timeout error
+                confirmation.last_error = err
+
+        task: asyncio.Task[None] | None = None
+        try:
+            await self._send_state_change(connection, user, valve, fields)
+            # A command that changes nothing (the record read before sending
+            # already shows it) is confirmed without waiting for an update.
+            if _valve_matches(valve, fields):
+                confirmation.future.set_result(None)
+            task = asyncio.create_task(reread_once())
+            await asyncio.wait_for(confirmation.future, STATE_CHANGE_CONFIRM_TIMEOUT)
+        except TimeoutError:
+            raise confirmation.unconfirmed_error() from None
+        finally:
+            self._confirmations.remove(confirmation)
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+    async def _async_reread_persistent(self) -> None:
+        """Re-read the valve on the open persistent connection, if there is one.
+
+        Its reply arrives as a valve update. With no open connection there is
+        no re-read; if a reconnect happens meanwhile, its login reports the valve.
+        """
+        connection = self._persistent_connection
+        if connection is not None and not connection.closed:
+            await self._refresh_persistent_valve(connection)
 
     async def async_close(self) -> None:
         """Close any persistent connection."""
         self._closing = True
+        for confirmation in self._confirmations:
+            confirmation.fail_shutdown()
         if self._reconnect_task is not None:
             self._reconnect_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -520,14 +635,16 @@ class FloLogicClient:
             update_source=update_source,
         )
 
-    async def _async_send_state_change(
+    async def _async_prepare_state_change(
         self,
         connection: FloLogicConnection,
-        fields: dict[str, Any],
-    ) -> None:
-        """Send a state-change command on the persistent connection."""
+    ) -> tuple[FloLogicConnection, dict[str, Any], dict[str, Any]]:
+        """Re-read the valve on the persistent connection before sending."""
         user, valve, _devices = await self._refresh_persistent_valve(connection)
-        await self._send_state_change(connection, user, valve, fields)
+        if connection.closed:
+            # Nothing has been sent, so the retry wrapper may safely retry this.
+            raise FloLogicError("SignalR connection closed before sending")
+        return connection, user, valve
 
     async def _send_state_change(
         self,
@@ -536,7 +653,7 @@ class FloLogicClient:
         valve: dict[str, Any],
         fields: dict[str, Any],
     ) -> None:
-        """Send a FloLogic state-change command on an open connection."""
+        """Send a FloLogic state-change command once on an open connection."""
         command = {
             "active": True,
             "created": datetime.now(UTC).isoformat(),
@@ -544,14 +661,23 @@ class FloLogicClient:
             "valveId": valve["id"],
             **fields,
         }
-        await connection.invoke_and_wait(
-            "RequestStateChange",
-            "StateChangeResult",
-            user,
-            valve,
-            command,
-            timeout=45,
-        )
+        try:
+            await connection.invoke("RequestStateChange", user, valve, command)
+        except FloLogicError as err:
+            # invoke raises FloLogicError only before writing anything.
+            raise FloLogicError(
+                f"Could not send {_describe_fields(fields)} to FloLogic; nothing was "
+                f"sent: {err}"
+            ) from err
+        except (aiohttp.ClientError, OSError) as err:
+            if connection is self._persistent_connection:
+                # As the original retry wrapper did after a failure (without
+                # retrying: the command may have been delivered).
+                await self._close_persistent()
+            raise FloLogicError(
+                f"Sending {_describe_fields(fields)} to FloLogic failed; it may or "
+                f"may not have been delivered: {_error_text(err)}"
+            ) from err
 
     async def _login(
         self,
@@ -710,6 +836,10 @@ class FloLogicClient:
     async def _ensure_persistent_connection(self) -> FloLogicConnection:
         """Open or return the persistent SignalR connection."""
         async with self._persistent_lock:
+            # A closed connection fails its waiters with FloLogicError, which the
+            # retry wrapper retries; never open a new connection once closing.
+            if self._closing:
+                raise FloLogicError("FloLogic integration is shutting down")
             if (
                 self._persistent_connection is not None
                 and not self._persistent_connection.closed
@@ -726,6 +856,14 @@ class FloLogicClient:
             connection = self._connection(session)
             await connection.__aenter__()
             user, valve, devices = await self._login(connection)
+            if self._closing:
+                # async_close ran during the login and could not see this
+                # connection yet (and has reset _persistent_session_owned).
+                await connection.close()
+                if self._session_factory is None and not session.closed:
+                    await session.close()
+                self._persistent_session_owned = False
+                raise FloLogicError("FloLogic integration is shutting down")
             self._persistent_session = session
             self._persistent_connection = connection
             self._persistent_user = user
@@ -764,7 +902,9 @@ class FloLogicClient:
                 return
             await asyncio.sleep(delay)
             try:
-                await self._close_persistent()
+                # _ensure_persistent_connection replaces a closed connection and
+                # keeps one a request opened meanwhile; closing that one here
+                # would fail the request's pending calls.
                 await self._ensure_persistent_connection()
             except (TimeoutError, FloLogicError, aiohttp.ClientError):
                 _LOGGER.debug(
@@ -798,6 +938,7 @@ class FloLogicClient:
 
     def _handle_persistent_event(self, target: str, arguments: list[Any]) -> None:
         """Handle unsolicited hub events on the persistent connection."""
+        self._check_confirmations(target, arguments)
         if target == "ValveSent" and arguments:
             valve = arguments[0]
             if isinstance(valve, dict):
@@ -808,6 +949,19 @@ class FloLogicClient:
                 self._handle_pushed_valves(
                     [valve for valve in valves if isinstance(valve, dict)]
                 )
+
+    def _check_confirmations(self, target: str, arguments: list[Any]) -> None:
+        """Check a valve update event against the commands awaiting confirmation."""
+        if not arguments:
+            return
+        if target == "ValveSent":
+            valves = [arguments[0]]
+        elif target == "ValveArraySent" and isinstance(arguments[0], list):
+            valves = arguments[0]
+        else:
+            return
+        for confirmation in self._confirmations:
+            confirmation.check(valves)
 
     def _handle_pushed_valves(self, valves: list[dict[str, Any]]) -> None:
         """Update the cached account from pushed valve data."""
@@ -853,8 +1007,14 @@ class FloLogicClient:
         if self._push_callback is not None:
             self._push_callback(account)
 
-    def _connection(self, session: aiohttp.ClientSession) -> FloLogicConnection:
-        """Create a connection object."""
+    def _connection(
+        self, session: aiohttp.ClientSession, *, command_events: bool = False
+    ) -> FloLogicConnection:
+        """Create a connection object.
+
+        command_events: report valve updates to commands awaiting confirmation
+        (for a temporary connection; the persistent one always does).
+        """
         hub_url = self._hub_url
         if not hub_url.lower().endswith("/signalr"):
             hub_url = f"{hub_url}/signalr"
@@ -871,11 +1031,121 @@ class FloLogicClient:
             },
             event_callback=self._handle_persistent_event
             if self._keep_session_alive
-            else None,
+            else (self._check_confirmations if command_events else None),
             closed_callback=self._handle_persistent_closed
             if self._keep_session_alive
             else None,
         )
+
+
+def _error_text(err: BaseException) -> str:
+    """Describe an exception, including one whose message is empty."""
+    text = str(err)
+    return f"{type(err).__name__}: {text}" if text else type(err).__name__
+
+
+class _Confirmation:
+    """Waits for the valve record to show one state-change command."""
+
+    def __init__(self, valve: dict[str, Any], fields: dict[str, Any]) -> None:
+        """Start watching for fields on valve."""
+        self.valve_id = valve["id"]
+        self.fields = fields
+        self.latest = valve
+        self.heard = False
+        self.last_error: Exception | None = None
+        self.future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
+    def check(self, valves: list[Any]) -> None:
+        """Check a valve update (push or re-read reply) against the command."""
+        if self.future.done():
+            return
+        for valve in valves:
+            if isinstance(valve, dict) and valve.get("id") == self.valve_id:
+                self.latest = valve
+                self.heard = True
+                if _valve_matches(valve, self.fields):
+                    self.future.set_result(None)
+                return
+
+    def fail_shutdown(self) -> None:
+        """End the wait because the integration is closing."""
+        if not self.future.done():
+            self.future.set_exception(
+                FloLogicError(
+                    f"FloLogic was sent {_describe_fields(self.fields)} once, but "
+                    "the integration is shutting down before it was confirmed"
+                )
+            )
+            self.future.exception()  # retrieved: the waiter may already be gone
+
+    def unconfirmed_error(self) -> FloLogicTimeoutError:
+        """Build the error for a command the valve record did not show."""
+        if self.heard:
+            state = f"the valve reports {_describe_fields(self.latest, self.fields)}"
+        else:
+            state = (
+                "no valve update arrived after sending; before sending it reported "
+                f"{_describe_fields(self.latest, self.fields)}"
+            )
+        online = self.latest.get("online")
+        if online is not None and not online:
+            state += "; the valve is offline"
+        if self.last_error is not None and not self.heard:
+            state += f"; last error: {_error_text(self.last_error)}"
+        return FloLogicTimeoutError(
+            f"FloLogic was sent {_describe_fields(self.fields)} once, but it was not "
+            f"confirmed within {STATE_CHANGE_CONFIRM_TIMEOUT} s ({state}). It may "
+            "still take effect."
+        )
+
+
+def _valve_matches(valve: dict[str, Any], fields: dict[str, Any]) -> bool:
+    """Return whether a valve record shows every requested command field.
+
+    A valve the cloud reports offline never matches: its record may show a
+    command the valve itself has not received. Command fields use the same names
+    as the valve record. "mode" is a bit field that can carry status flags beside
+    the operating mode, so it is compared by the decoded operating mode; numbers
+    are compared to within 0.01.
+    """
+    online = valve.get("online")
+    if online is not None and not online:  # as FloLogicAccount.valve_offline
+        return False
+    for key, requested in fields.items():
+        if key == "mode":
+            if FloLogicAccount(user={}, valve=valve).mode_name != MODE_NAMES.get(
+                requested
+            ):
+                return False
+            continue
+        actual = valve.get(key)
+        try:
+            if not math.isclose(
+                float(actual), float(requested), rel_tol=0, abs_tol=0.01
+            ):
+                return False
+        except (TypeError, ValueError):
+            if actual != requested:
+                return False
+    return True
+
+
+def _describe_fields(values: dict[str, Any], keys: dict[str, Any] | None = None) -> str:
+    """Describe command fields, or a valve record's values for them."""
+    parts = []
+    for key in keys if keys is not None else values:
+        value = values.get(key)
+        if key == "mode":
+            name = (
+                FloLogicAccount(user={}, valve=values).mode_name
+                if keys is not None
+                else MODE_NAMES.get(value)
+            )
+            parts.append(f"mode {name or value}")
+        else:
+            parts.append(f"{key} {value}")
+    return ", ".join(parts)
 
 
 def choose_valve(devices: list[dict[str, Any]]) -> dict[str, Any] | None:

@@ -105,11 +105,29 @@ the cloud's last-known valve values are not current. Entities that report the va
 state or settings become unavailable until the valve is back online, instead of showing
 stale values. The Online binary sensor, the notification setting flags, scheduled mode
 changes, notification history count, and last update source stay available. Valve mode
-shows unknown but still accepts commands, so a mode change is still sent to the cloud.
+shows unknown but still accepts commands, so a mode change is still sent to the cloud;
+the action then reports an error, because an offline valve cannot confirm it (see below).
 
 When the valve comes back online, entities return from unavailable to their current
 values. A state trigger such as `to: "on"` without `from:` fires again at that point,
 for example on Water-off event if the valve is still shut off.
+
+### Mode changes and setting actions
+
+A valve mode change or setting action is sent to the cloud once and never re-sent
+automatically. As before, the valve record sent with the command is read just before
+sending with the persistent session, or taken from the login without it. The action
+then waits up to 30 seconds for the cloud's record of the valve to show the requested
+value, checking each valve update the cloud sends on the connection as it arrives; if
+none has confirmed the change after 10 seconds, it re-reads the valve once (with the
+persistent session, on the open connection if there is one). If the value does not
+show in time, the action fails with an error saying what the valve reported, or that
+no update arrived; the cloud may still apply it later. If sending itself fails, the
+error says whether the command may have been delivered.
+
+A mode counts as confirmed when the valve reports that operating mode; for example,
+Bypass is not confirmed while the valve is still shut off. Setting values count as
+confirmed within 0.01. A valve the cloud reports offline never counts as confirmed.
 
 ## Service Actions
 
@@ -146,9 +164,6 @@ The estimate uses FloLogic valve state, flow state, `lastNewFlow`, mode-specific
 - Scheduler entries are exposed for visibility, but schedule editing is not implemented.
 - Offline handling relies on the cloud's Online report. Until the cloud marks a valve
   offline, its last-known values are still shown.
-- A valve mode command reports an error only when the cloud connection fails or times
-  out. The cloud's reply to the command is not checked, so a command the cloud accepts
-  but cannot deliver to an offline valve is not reported as failed.
 
 ## Removal
 
