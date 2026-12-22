@@ -424,8 +424,14 @@ class FloLogicClient:
         device_token: str,
         session_factory: Callable[[], aiohttp.ClientSession] | None = None,
         keep_session_alive: bool = False,
+        valve_id: str | int | None = None,
     ) -> None:
-        """Initialize the client."""
+        """Initialize the client.
+
+        valve_id pins the client to one valve of an account that has several;
+        without it the client falls back to choose_valve()'s first match.
+        """
+        self._valve_id = None if valve_id in (None, "") else str(valve_id)
         self._email = email
         self._password = password
         self._hub_url = hub_url.rstrip("/")
@@ -459,6 +465,38 @@ class FloLogicClient:
     ) -> None:
         """Set a callback for pushed persistent SignalR valve updates."""
         self._push_callback = callback
+
+    def _select_valve(self, devices: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """Pick this client's valve from a device list.
+
+        With a pinned valve_id only that valve qualifies; otherwise the first
+        controllable valve wins, as before.
+        """
+        if self._valve_id is not None:
+            return next(
+                (
+                    device
+                    for device in devices
+                    if str(device.get("id")) == self._valve_id
+                ),
+                None,
+            )
+        return choose_valve(devices)
+
+    async def async_list_valves(self) -> list[dict[str, Any]]:
+        """Log in and return every controllable valve on the account."""
+
+        async def _list(session: aiohttp.ClientSession) -> list[dict[str, Any]]:
+            async with self._connection(session) as connection:
+                user, _valve, devices = await self._login(connection)
+                if len(devices) <= 1:
+                    args = await connection.invoke_and_wait(
+                        "RefreshValveArray", "ValveArraySent", user, timeout=30
+                    )
+                    devices = args[0] if args else devices
+                return controllable_valves(devices)
+
+        return await self._with_session(_list)
 
     async def async_fetch_account(self) -> FloLogicAccount:
         """Fetch the current account/device snapshot."""
@@ -707,7 +745,11 @@ class FloLogicClient:
                     raise FloLogicError("FloLogic returned an invalid valve payload")
                 valve = valve_args[0]
                 devices = [valve]
+                if self._select_valve(devices) is None:
+                    valve = None  # the account's default valve is not ours
             except TimeoutError:
+                valve = None
+            if valve is None:
                 array_args = await connection.invoke_and_wait(
                     "RefreshValveArray",
                     "ValveArraySent",
@@ -715,7 +757,7 @@ class FloLogicClient:
                     timeout=30,
                 )
                 devices = array_args[0] if array_args else []
-                valve = choose_valve(devices)
+                valve = self._select_valve(devices)
 
             if not valve:
                 raise FloLogicTimeoutError("FloLogic login did not return a valve")
@@ -929,7 +971,7 @@ class FloLogicClient:
             timeout=30,
         )
         devices = args[0] if args else []
-        valve = choose_valve(devices)
+        valve = self._select_valve(devices)
         if not valve:
             raise FloLogicTimeoutError("FloLogic refresh did not return a valve")
         self._persistent_valve = valve
@@ -972,9 +1014,9 @@ class FloLogicClient:
                 "Ignoring empty FloLogic valve push; retaining the last known valve"
             )
             return
-        valve = choose_valve(valves)
+        valve = self._select_valve(valves)
         if valve is None:
-            return
+            return  # a push about another valve on the account, or a gateway
         if (
             len(valves) == 1
             and valve.get("isZGateway") is True
@@ -1146,6 +1188,17 @@ def _describe_fields(values: dict[str, Any], keys: dict[str, Any] | None = None)
         else:
             parts.append(f"{key} {value}")
     return ", ".join(parts)
+
+
+def controllable_valves(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the devices that are valves (gateways excluded), in list order."""
+    return [
+        device
+        for device in devices
+        if isinstance(device, dict)
+        and device.get("id") is not None
+        and device.get("isZGateway") is not True
+    ]
 
 
 def choose_valve(devices: list[dict[str, Any]]) -> dict[str, Any] | None:

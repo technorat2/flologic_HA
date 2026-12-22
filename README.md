@@ -37,7 +37,10 @@ The integration connects to the FloLogic cloud service used by the mobile app an
 
 ## Configuration
 
-During setup, enter your FloLogic account email and password.
+During setup, enter your FloLogic account email and password. If the account has more
+than one valve you are asked which one this entry controls; repeat **Add integration**
+for each further valve. Entries created before the selector existed have no `valve_id`
+and keep the old first-valve behaviour.
 
 Advanced fields are available for non-standard deployments:
 

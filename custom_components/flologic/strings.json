@@ -17,12 +17,20 @@
           "poll_interval": "Polling interval in seconds",
           "keep_session_alive": "Keep cloud session alive"
         }
+      },
+      "valve": {
+        "title": "Choose a valve",
+        "description": "This FloLogic account has more than one valve. Pick the one this Home Assistant should control; add the integration again for each of the others.",
+        "data": {
+          "valve_id": "Valve"
+        }
       }
     },
     "error": {
       "cannot_connect": "Unable to connect to FloLogic.",
       "invalid_auth": "FloLogic rejected the login.",
-      "interval_too_low": "Polling interval is too low."
+      "interval_too_low": "Polling interval is too low.",
+      "no_valves": "No FloLogic valve was found on this account."
     },
     "abort": {
       "already_configured": "This FloLogic device is already configured."
