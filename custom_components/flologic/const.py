@@ -11,6 +11,7 @@ CONF_DEVICE_IDENTITY_VERSION = "device_identity_version"
 CONF_HIDDEN_ENTITY_DEFAULTS_VERSION = "hidden_entity_defaults_version"
 CONF_OPTIONS_DEFAULTS_VERSION = "options_defaults_version"
 CONF_HUB_URL = "hub_url"
+CONF_VALVE_ID = "valve_id"
 CONF_POLL_INTERVAL = "poll_interval"
 CONF_KEEP_SESSION_ALIVE = "keep_session_alive"
 

@@ -27,6 +27,7 @@ from .const import (
     CONF_KEEP_SESSION_ALIVE,
     CONF_OPTIONS_DEFAULTS_VERSION,
     CONF_POLL_INTERVAL,
+    CONF_VALVE_ID,
     DEFAULT_DEVICE_CODE,
     DEFAULT_DEVICE_NAME,
     DEFAULT_DEVICE_TOKEN,
@@ -138,6 +139,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         keep_session_alive=entry.options.get(
             CONF_KEEP_SESSION_ALIVE, DEFAULT_KEEP_SESSION_ALIVE
         ),
+        valve_id=entry.data.get(CONF_VALVE_ID),
     )
     coordinator = FloLogicCoordinator(
         hass,

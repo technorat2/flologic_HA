@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 
@@ -36,6 +37,10 @@ class FloLogicCoordinator(DataUpdateCoordinator[FloLogicAccount]):
         try:
             return await self.client.async_fetch_account()
         except FloLogicError as err:
+            if self.client.closing:
+                # Unloading: end quietly, as the poll did before closing a
+                # connection failed its waiters instead of cancelling them.
+                raise asyncio.CancelledError from err
             raise UpdateFailed(str(err)) from err
 
     def _handle_pushed_account(self, account: FloLogicAccount) -> None:

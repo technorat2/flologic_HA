@@ -1,49 +1,164 @@
 {
+  "config": {
+    "step": {
+      "user": {
+        "title": "FloLogic",
+        "description": "Connect to your FloLogic account using the same cloud service as the mobile app.",
+        "data": {
+          "email": "Email",
+          "password": "Password",
+          "hub_url": "Hub URL"
+        }
+      },
+      "init": {
+        "title": "FloLogic options",
+        "description": "Choose how often Home Assistant refreshes FloLogic data. Keep session alive reuses one cloud websocket, listens for pushed valve updates, and reconnects automatically if FloLogic closes it.",
+        "data": {
+          "poll_interval": "Polling interval in seconds",
+          "keep_session_alive": "Keep cloud session alive"
+        }
+      },
+      "valve": {
+        "title": "Choose a valve",
+        "description": "This FloLogic account has more than one valve. Pick the one this Home Assistant should control; add the integration again for each of the others.",
+        "data": {
+          "valve_id": "Valve"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to connect to FloLogic.",
+      "invalid_auth": "FloLogic rejected the login.",
+      "interval_too_low": "Polling interval is too low.",
+      "no_valves": "No FloLogic valve was found on this account."
+    },
+    "abort": {
+      "already_configured": "This FloLogic device is already configured."
+    }
+  },
   "entity": {
     "sensor": {
-      "mode": { "name": "Mode" },
-      "flow_state": { "name": "Flow state" },
-      "current_flow": { "name": "Current flow" },
-      "temperature": { "name": "Temperature" },
-      "battery": { "name": "Battery" },
-      "signal_strength": { "name": "Signal strength" },
-      "flow_sensitivity": { "name": "Flow sensitivity" },
-      "home_flow_limit": { "name": "Home flow limit" },
-      "away_flow_limit": { "name": "Away flow limit" },
-      "bypass_time": { "name": "Bypass time" },
-      "auto_away": { "name": "Auto Away" },
-      "low_temperature_alert": { "name": "Low temperature alert" },
-      "low_temperature_shutoff": { "name": "Low temperature shutoff" },
-      "pre_alert_notice": { "name": "Pre-alert notice" },
-      "no_flow_notice": { "name": "No-flow notice" },
-      "shutoff_countdown": { "name": "Shutoff countdown" },
-      "flow_started_at": { "name": "Flow started at" },
-      "flow_elapsed": { "name": "Flow elapsed" },
-      "active_scheduler_events": { "name": "Active scheduled mode changes" },
-      "notification_history_count": { "name": "Notification history count" },
-      "last_update_source": { "name": "Last update source" }
+      "mode": {
+        "name": "Mode"
+      },
+      "flow_state": {
+        "name": "Flow state"
+      },
+      "current_flow": {
+        "name": "Current flow"
+      },
+      "temperature": {
+        "name": "Temperature"
+      },
+      "battery": {
+        "name": "Battery"
+      },
+      "signal_strength": {
+        "name": "Signal strength"
+      },
+      "flow_sensitivity": {
+        "name": "Flow sensitivity"
+      },
+      "home_flow_limit": {
+        "name": "Home flow limit"
+      },
+      "away_flow_limit": {
+        "name": "Away flow limit"
+      },
+      "bypass_time": {
+        "name": "Bypass time"
+      },
+      "auto_away": {
+        "name": "Auto Away"
+      },
+      "low_temperature_alert": {
+        "name": "Low temperature alert"
+      },
+      "low_temperature_shutoff": {
+        "name": "Low temperature shutoff"
+      },
+      "pre_alert_notice": {
+        "name": "Pre-alert notice"
+      },
+      "no_flow_notice": {
+        "name": "No-flow notice"
+      },
+      "shutoff_countdown": {
+        "name": "Shutoff countdown"
+      },
+      "flow_started_at": {
+        "name": "Flow started at"
+      },
+      "flow_elapsed": {
+        "name": "Flow elapsed"
+      },
+      "active_scheduler_events": {
+        "name": "Active scheduled mode changes"
+      },
+      "notification_history_count": {
+        "name": "Notification history count"
+      },
+      "last_update_source": {
+        "name": "Last update source"
+      }
     },
     "binary_sensor": {
-      "online": { "name": "Online" },
-      "advance_shutoff_warning": { "name": "Advance shutoff warning" },
-      "water_off_event": { "name": "Water-off event" },
-      "warning_alert_event": { "name": "Warning or alert event" },
-      "critical_fault_event": { "name": "Critical fault event" },
-      "notification_always": { "name": "Notification always" },
-      "notification_never": { "name": "Notification never" },
-      "notification_mode_change": { "name": "Notification mode change" },
-      "notification_auto_shutoff": { "name": "Notification auto shutoff" },
-      "notification_auto_away": { "name": "Notification auto away" },
-      "notification_delay_away": { "name": "Notification delay away" },
-      "notification_advance_shutoff": { "name": "Notification advance shutoff" },
-      "notification_guest_mode": { "name": "Notification guest mode" },
-      "notification_connection_change": { "name": "Notification connection change" },
-      "notification_general_alert": { "name": "Notification general alert" },
-      "notification_critical_error": { "name": "Notification critical error" },
-      "notification_no_flow": { "name": "Notification no-flow" }
+      "online": {
+        "name": "Online"
+      },
+      "advance_shutoff_warning": {
+        "name": "Advance shutoff warning"
+      },
+      "water_off_event": {
+        "name": "Water-off event"
+      },
+      "warning_alert_event": {
+        "name": "Warning or alert event"
+      },
+      "critical_fault_event": {
+        "name": "Critical fault event"
+      },
+      "notification_always": {
+        "name": "Notification always"
+      },
+      "notification_never": {
+        "name": "Notification never"
+      },
+      "notification_mode_change": {
+        "name": "Notification mode change"
+      },
+      "notification_auto_shutoff": {
+        "name": "Notification auto shutoff"
+      },
+      "notification_auto_away": {
+        "name": "Notification auto away"
+      },
+      "notification_delay_away": {
+        "name": "Notification delay away"
+      },
+      "notification_advance_shutoff": {
+        "name": "Notification advance shutoff"
+      },
+      "notification_guest_mode": {
+        "name": "Notification guest mode"
+      },
+      "notification_connection_change": {
+        "name": "Notification connection change"
+      },
+      "notification_general_alert": {
+        "name": "Notification general alert"
+      },
+      "notification_critical_error": {
+        "name": "Notification critical error"
+      },
+      "notification_no_flow": {
+        "name": "Notification no-flow"
+      }
     },
     "select": {
-      "valve_mode": { "name": "Valve mode" }
+      "valve_mode": {
+        "name": "Valve mode"
+      }
     }
   }
 }

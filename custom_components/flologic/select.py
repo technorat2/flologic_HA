@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import logging
 from typing import ClassVar
 
+from aiohttp import ClientError
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, VALVE_MODES
 from .coordinator import FloLogicCoordinator
 from .entity import FloLogicEntity
+from .exceptions import FloLogicError
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
@@ -29,6 +35,10 @@ class FloLogicModeSelect(FloLogicEntity, SelectEntity):
 
     _attr_translation_key = "valve_mode"
     _attr_options: ClassVar[list[str]] = list(VALVE_MODES)
+    # Stay available while the valve is offline so a mode command (e.g. shutoff)
+    # is still sent to the cloud. Home Assistant skips service calls to
+    # unavailable entities, which would make the command a no-op.
+    _requires_valve_online = False
 
     def __init__(self, coordinator: FloLogicCoordinator) -> None:
         """Initialize the select."""
@@ -36,10 +46,17 @@ class FloLogicModeSelect(FloLogicEntity, SelectEntity):
 
     @property
     def current_option(self) -> str | None:
-        """Return the current option."""
+        """Return the current option, or None while the valve is offline."""
+        if self.coordinator.data.valve_offline:
+            return None
         return self.coordinator.data.mode_name
 
     async def async_select_option(self, option: str) -> None:
         """Set the valve mode."""
-        await self.coordinator.client.async_set_mode(option)
+        try:
+            await self.coordinator.client.async_set_mode(option)
+        except (FloLogicError, TimeoutError, ClientError) as err:
+            message = f"FloLogic valve mode change to {option} failed: {err}"
+            _LOGGER.error("%s", message)
+            raise HomeAssistantError(message) from err
         await self.coordinator.async_request_refresh()
